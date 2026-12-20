@@ -2384,6 +2384,181 @@ paths:
                 properties:
                   wiki_page:
                     $ref: '#/components/schemas/wiki_page'
+  /documents.json:
+    get:
+      tags:
+        - Documents
+      summary: List documents
+      operationId: getDocuments
+      parameters:
+        - $ref: '#/components/parameters/format'
+        - $ref: '#/components/parameters/offset'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/x_redmine_switch_user'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      type: object
+  /projects/{project_id}/documents.json:
+    get:
+      tags:
+        - Documents
+      summary: List project documents
+      operationId: getProjectDocuments
+      parameters:
+        - $ref: '#/components/parameters/format'
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/x_redmine_switch_user'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      type: object
+    post:
+      tags:
+        - Documents
+      summary: Create a document
+      operationId: createDocument
+      parameters:
+        - $ref: '#/components/parameters/format'
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/x_redmine_switch_user'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                document:
+                  type: object
+                  required:
+                    - title
+                  properties:
+                    title:
+                      type: string
+                    description:
+                      type: string
+                    category_id:
+                      type: integer
+                    uploads:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                          - token
+                        properties:
+                          token:
+                            type: string
+                          filename:
+                            type: string
+                          description:
+                            type: string
+                          content_type:
+                            type: string
+      responses:
+        '201':
+          description: ''
+        '422':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/errors'
+  /documents/{document_id}.json:
+    get:
+      tags:
+        - Documents
+      summary: Show document
+      operationId: getDocument
+      parameters:
+        - $ref: '#/components/parameters/format'
+        - $ref: '#/components/parameters/document_id'
+        - $ref: '#/components/parameters/x_redmine_switch_user'
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document:
+                    type: object
+    put:
+      tags:
+      - Documents
+      summary: Update a document (can also attach files via uploads tokens)
+      operationId: updateDocument
+      parameters:
+        - $ref: '#/components/parameters/format'
+        - $ref: '#/components/parameters/document_id'
+        - $ref: '#/components/parameters/x_redmine_switch_user'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                document:
+                  type: object
+                  properties:
+                    title:
+                      type: string
+                    description:
+                      type: string
+                    category_id:
+                      type: integer
+                    uploads:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                          - token
+                        properties:
+                          token:
+                            type: string
+                          filename:
+                            type: string
+                          description:
+                            type: string
+                          content_type:
+                            type: string
+      responses:
+        '204':
+          description: ''
+        '422':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/errors'
+    delete:
+      tags:
+        - Documents
+      summary: Delete a document
+      operationId: deleteDocument
+      parameters:
+        - $ref: '#/components/parameters/format'
+        - $ref: '#/components/parameters/document_id'
+        - $ref: '#/components/parameters/x_redmine_switch_user'
+      responses:
+        '204':
+          description: ''
   /queries.json:
     get:
       tags:
@@ -3562,6 +3737,12 @@ components:
       required: true
       schema:
         type: number
+    document_id:
+      name: document_id
+      in: path
+      required: true
+      schema:
+        type: integer
     filename:
       name: filename
       in: path

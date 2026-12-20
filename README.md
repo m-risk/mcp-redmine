@@ -208,6 +208,62 @@ Add to your `claude_desktop_config.json`:
   error: ""
   ```
 
+- **redmine_attachment_add**
+  - Upload base64 file content to Redmine and get a token for attachment (client-side upload)
+  - Inputs:
+    - `filename` (string): Name for the file in Redmine
+    - `content_base64` (string): File content encoded in base64
+    - `description` (string, optional): Optional description for the file
+  - Returns upload token; attach it to an issue/document with `redmine_request`
+
+- **redmine_issue_attachments**
+  - List all attachments of an issue, including download URLs
+  - Input: `issue_id` (integer)
+
+- **redmine_attachment_get**
+  - Download an attachment and return its content as base64
+  - Input: `attachment_id` (integer)
+
+- **redmine_issue_attachment_add**
+  - Upload a file (base64) and attach it to an issue in a single call
+  - Inputs:
+    - `issue_id` (integer): The Redmine issue ID
+    - `filename` (string): Name for the file
+    - `content_base64` (string): File content encoded in base64
+    - `description` (string, optional): Attachment description
+    - `content_type` (string, optional): MIME type (guessed from filename if omitted)
+
+- **redmine_wiki_list**
+  - List all wiki pages of a project
+  - Input: `project_id` (string or integer: ID or identifier)
+
+- **redmine_wiki_get**
+  - Get the content of a wiki page (current or a specific old version)
+  - Inputs: `project_id`, `page_name`, `version` (optional)
+
+- **redmine_wiki_update**
+  - Create or update a wiki page (sends the full page text; optional `version`
+    for conflict detection and `comments` for the page history)
+  - Inputs: `project_id`, `page_name`, `text`, `comments` (optional), `version` (optional)
+
+- **redmine_wiki_delete**
+  - Delete a wiki page and all its history (destructive)
+  - Inputs: `project_id`, `page_name`
+
+- **redmine_documents_list**
+  - List documents; optionally filtered to one project
+  - Input: `project_id` (optional)
+
+- **redmine_document_add**
+  - Upload a file (base64) and create a document in a project's Documents module
+  - Inputs:
+    - `project_id`, `title`, `filename`, `content_base64`
+    - `description`, `category_id`, `content_type`, `file_description` (optional)
+
+- **redmine_whoami**
+  - Show current authentication status, OAuth user and impersonation info
+  - No input required
+
 ## Examples
 
 ### Creating a new issue

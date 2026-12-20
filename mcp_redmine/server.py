@@ -1,5 +1,5 @@
 import os, yaml, pathlib, json, uuid, base64
-from urllib.parse import urljoin
+from urllib.parse import urljoin, quote
 from typing import Optional
 
 import time
@@ -17,7 +17,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 ### Constants ###
 
-VERSION = "2026.01.13.152335"
+VERSION = "2026.12.20.134417"
 
 # Load OpenAPI spec
 current_dir = pathlib.Path(__file__).parent
@@ -166,6 +166,33 @@ def request(path: str, method: str = 'get', data: dict = None, params: dict = No
 
         return {"status_code": status_code, "body": body, "error": f"{e.__class__.__name__}: {e}"}
         
+def _upload_to_redmine(filename: str, file_content: bytes, description: str = None) -> dict:
+    """Upload raw bytes to Redmine's /uploads.json. Returns the request() result dict;
+    on success body.upload.token holds the token used to attach the file."""
+    params = {'filename': filename}
+    if description:
+        params['description'] = description
+    return request(path='uploads.json', method='post', params=params,
+                   content_type='application/octet-stream', content=file_content)
+
+
+def _upload_entry(upload: dict, filename: str, content_type: str = None,
+                  description: str = None) -> dict | None:
+    """Build the uploads[] entry for issue/document payloads from an uploads.json result.
+    Returns None if the upload failed."""
+    if upload["status_code"] != 201 or not isinstance(upload["body"], dict):
+        return None
+    token = upload["body"].get("upload", {}).get("token")
+    if not token:
+        return None
+    entry = {"token": token, "filename": filename}
+    if content_type:
+        entry["content_type"] = content_type
+    if description:
+        entry["description"] = description
+    return entry
+
+
 def format_response(obj):
     """Format response as YAML or JSON based on REDMINE_RESPONSE_FORMAT env var."""
     if REDMINE_RESPONSE_FORMAT == 'json':
@@ -554,16 +581,9 @@ def redmine_upload(file_path: str, description: str = None) -> str:
         return format_response({"status_code": 0, "body": None, "error": error})
 
     try:
-        params = {'filename': path.name}
-        if description:
-            params['description'] = description
-
         with open(path, 'rb') as f:
             file_content = f.read()
-
-        result = request(path='uploads.json', method='post', params=params,
-                         content_type='application/octet-stream', content=file_content)
-        return format_response(result)
+        return format_response(_upload_to_redmine(path.name, file_content, description))
     except Exception as e:
         return format_response({"status_code": 0, "body": None, "error": f"{e.__class__.__name__}: {e}"})
 
@@ -758,15 +778,192 @@ def redmine_attachment_add(filename: str, content_base64: str, description: str 
         return format_response({"status_code": 0, "body": None, "error": f"Invalid base64 content: {e}"})
 
     try:
-        params = {'filename': filename}
-        if description:
-            params['description'] = description
-
-        result = request(path='uploads.json', method='post', params=params,
-                         content_type='application/octet-stream', content=file_content)
-        return format_response(result)
+        return format_response(_upload_to_redmine(filename, file_content, description))
     except Exception as e:
         return format_response({"status_code": 0, "body": None, "error": f"{e.__class__.__name__}: {e}"})
+
+@mcp.tool()
+def redmine_issue_attachment_add(issue_id: int, filename: str, content_base64: str,
+                                 description: str = None, content_type: str = None) -> str:
+    """
+    Upload a file and attach it to a Redmine issue in a single call.
+
+    Combines the two steps that redmine_attachment_add + redmine_request would need:
+    first uploads the base64 content to /uploads.json, then updates the issue with
+    the resulting upload token.
+
+    Args:
+        issue_id: The Redmine issue ID (e.g. 1234)
+        filename: Name for the file in Redmine (e.g. 'report.pdf')
+        content_base64: The file content encoded in base64
+        description: Optional description shown next to the attachment in Redmine
+        content_type: Optional MIME type (e.g. 'application/pdf'). Redmine guesses
+                      it from the filename when omitted.
+
+    Returns:
+        str: The issue update response (status_code 200 means the file was attached).
+             Verify with redmine_issue_attachments(issue_id) afterwards.
+
+    Example:
+        redmine_issue_attachment_add(1234, 'minutes.docx', '<base64>',
+                                     description='Acta de reunion')
+    """
+    try:
+        file_content = base64.b64decode(content_base64)
+    except Exception as e:
+        return format_response({"status_code": 0, "body": None, "error": f"Invalid base64 content: {e}"})
+
+    upload = _upload_to_redmine(filename, file_content, description)
+    entry = _upload_entry(upload, filename, content_type, description)
+    if entry is None:
+        return format_response(upload)
+
+    result = request(f"issues/{issue_id}.json", method="put",
+                     data={"issue": {"uploads": [entry]}})
+    return format_response(result)
+
+@mcp.tool()
+def redmine_wiki_list(project_id: str) -> str:
+    """
+    List all wiki pages of a project.
+
+    Args:
+        project_id: Project ID or identifier (e.g. 382 or 'alertas-plataforma')
+
+    Returns:
+        str: List of wiki pages with title, version, and last update timestamp.
+             Use the 'title' value as page_name in the other wiki tools.
+    """
+    return format_response(request(f"projects/{project_id}/wiki/index.json", "get"))
+
+@mcp.tool()
+def redmine_wiki_get(project_id: str, page_name: str, version: int = None) -> str:
+    """
+    Get the content of a wiki page (current version, or a specific old version).
+
+    Args:
+        project_id: Project ID or identifier
+        page_name: Wiki page title as shown by redmine_wiki_list (e.g. 'Wiki', 'Runbook_deploy')
+        version: Optional version number to retrieve an old revision of the page
+
+    Returns:
+        str: The wiki page including its 'text' (the page source in Textile/Markdown),
+             version, author and timestamps. Note the 'version' field in the response:
+             passing it to redmine_wiki_update enables conflict detection.
+    """
+    encoded = quote(page_name, safe='')
+    path = f"projects/{project_id}/wiki/{encoded}.json"
+    if version is not None:
+        path = f"projects/{project_id}/wiki/{encoded}/{version}.json"
+    return format_response(request(path, "get", params={"include": "attachments"}))
+
+@mcp.tool()
+def redmine_wiki_update(project_id: str, page_name: str, text: str,
+                        comments: str = None, version: int = None) -> str:
+    """
+    Create or update a wiki page of a project.
+
+    If the page does not exist it is created; if it exists it is updated.
+    The page content uses the project's wiki formatting (Textile by default).
+
+    Args:
+        project_id: Project ID or identifier
+        page_name: Wiki page title (e.g. 'Runbook_deploy'). Created if missing.
+        text: Full new content of the page (replaces the whole page, so when editing
+              an existing page get it first with redmine_wiki_get and send the merged text)
+        comments: Optional comment describing the change (shown in page history)
+        version: Optional expected current version. If it does not match, Redmine
+                 returns 409 instead of overwriting someone else's concurrent edit.
+
+    Returns:
+        str: status_code 201 when the page was created, 204 when updated, 409 on
+             version conflict, 422 on validation errors.
+    """
+    wiki_page = {"text": text}
+    if comments:
+        wiki_page["comments"] = comments
+    if version is not None:
+        wiki_page["version"] = version
+    return format_response(request(
+        f"projects/{project_id}/wiki/{quote(page_name, safe='')}.json",
+        method="put", data={"wiki_page": wiki_page}))
+
+@mcp.tool()
+def redmine_wiki_delete(project_id: str, page_name: str) -> str:
+    """
+    Delete a wiki page and ALL its history. This cannot be undone via the API.
+
+    Args:
+        project_id: Project ID or identifier
+        page_name: Wiki page title to delete
+
+    Returns:
+        str: status_code 204 on success.
+    """
+    return format_response(request(
+        f"projects/{project_id}/wiki/{quote(page_name, safe='')}.json",
+        method="delete"))
+
+@mcp.tool()
+def redmine_documents_list(project_id: str = None) -> str:
+    """
+    List documents (Documents module). Optionally filtered to one project.
+
+    Args:
+        project_id: Optional project ID or identifier. When omitted, lists
+                    documents visible across all projects.
+
+    Returns:
+        str: List of documents with id, title, description, category, project
+             and creation date. Requires the Documents module enabled on the project.
+    """
+    path = f"projects/{project_id}/documents.json" if project_id else "documents.json"
+    return format_response(request(path, "get"))
+
+@mcp.tool()
+def redmine_document_add(project_id: str, title: str, filename: str, content_base64: str,
+                         description: str = None, category_id: int = None,
+                         content_type: str = None, file_description: str = None) -> str:
+    """
+    Upload a file and create a document in a project's Documents module, in one call.
+
+    First uploads the base64 content to /uploads.json, then creates the document
+    entry with the file attached.
+
+    Args:
+        project_id: Project ID or identifier (the Documents module must be enabled)
+        title: Document title shown in the project's Documents list
+        filename: Name for the attached file (e.g. 'procedure-v2.pdf')
+        content_base64: The file content encoded in base64
+        description: Optional document description
+        category_id: Optional document category ID. List them with:
+                     redmine_request('/enumerations/document_categories.json')
+        content_type: Optional MIME type of the file (guessed from filename if omitted)
+        file_description: Optional description for the attached file
+
+    Returns:
+        str: status_code 201 with the created document on success; 422 if a required
+             field is missing (title and category are required by Redmine when the
+             project has document categories configured).
+    """
+    try:
+        file_content = base64.b64decode(content_base64)
+    except Exception as e:
+        return format_response({"status_code": 0, "body": None, "error": f"Invalid base64 content: {e}"})
+
+    upload = _upload_to_redmine(filename, file_content, file_description)
+    entry = _upload_entry(upload, filename, content_type, file_description)
+    if entry is None:
+        return format_response(upload)
+
+    document = {"title": title, "uploads": [entry]}
+    if description:
+        document["description"] = description
+    if category_id is not None:
+        document["category_id"] = category_id
+
+    return format_response(request(f"projects/{project_id}/documents.json",
+                                   method="post", data={"document": document}))
 
 @mcp.tool()
 def redmine_whoami() -> str:
